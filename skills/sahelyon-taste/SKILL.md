@@ -10,6 +10,18 @@ The bar: it should read as the work of a funded startup's design team, not a tem
 
 If the user gives an exact spec or reference, match it. It overrides everything below.
 
+## Required first step: photos
+
+Do this before writing any code, unless the user supplied images or asked for none.
+
+1. Search for real, licensed photos of the subject (Unsplash, Pexels, Wikimedia Commons). If a
+   search tool is not loaded, load it first.
+2. Open each candidate and check that the URL loads, the license allows the use and the picture
+   shows the subject.
+3. Use at least one in the first screen, with a plain credit line.
+4. In your reply, list the photos used with their source and license. If you used none, say what
+   you searched for and why nothing worked.
+
 ## 1. Find a reference before designing
 
 - Ask for an inspiration (screenshot, video, link). If there is none, look at real award winners and strong product sites in the same field.
@@ -46,7 +58,6 @@ Match the register to the audience:
 
 ## 4. Imagery
 
-- Before building, search for real, licensed photos of the subject and check that each URL loads.
 - Never draw the main subject in CSS or SVG. If no suitable photo or asset exists, lead with type and colour.
 - Real, specific, authentic photography of the actual place or object. Plain credit line underneath.
 - Run photos full-bleed to the viewport edge, or cut the object out so it lies on the page with a real shadow.
