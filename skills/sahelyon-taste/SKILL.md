@@ -46,6 +46,8 @@ Match the register to the audience:
 
 ## 4. Imagery
 
+- Before building, search for real, licensed photos of the subject and check that each URL loads.
+- Never draw the main subject in CSS or SVG. If no suitable photo or asset exists, lead with type and colour.
 - Real, specific, authentic photography of the actual place or object. Plain credit line underneath.
 - Run photos full-bleed to the viewport edge, or cut the object out so it lies on the page with a real shadow.
 - Show actual product screens (the landing frame itself, not a whole browser screenshot).
@@ -66,7 +68,15 @@ Match the register to the audience:
 - Motion never blocks reading or clicking. No intro the visitor has to sit through.
 - Respect `prefers-reduced-motion`.
 
-## 7. Verify by looking
+## 7. Verify before finishing
+
+Required on every build. If you cannot take screenshots, work through the code for each point.
+
+- The headline and main button are fully visible on the first screen at 1440x900 and 390x844.
+- Every button and link has readable text in every state (at least 4.5:1 contrast).
+- No text runs over an image or shape in a way that hurts reading, especially on phones.
+
+Then, when you can take screenshots:
 
 1. Run it and screenshot desktop and mobile.
 2. Compare with the reference side by side.
