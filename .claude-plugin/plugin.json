@@ -1,0 +1,7 @@
+{
+  "name": "sahelyon-taste",
+  "version": "1.0.0",
+  "description": "Sahelyon's design taste: photo-led, type-forward, anti-template UI direction for Claude.",
+  "author": { "name": "salahadin-hassen", "url": "https://github.com/salahadin-hassen" },
+  "license": "MIT"
+}

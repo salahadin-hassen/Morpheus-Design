@@ -1,0 +1,8 @@
+{
+  "name": "sahelyon",
+  "description": "Skills from salahadin-hassen.",
+  "owner": { "name": "salahadin-hassen" },
+  "plugins": [
+    { "name": "sahelyon-taste", "source": "./", "description": "Design direction that avoids generic AI-looking UI." }
+  ]
+}
