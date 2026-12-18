@@ -14,16 +14,16 @@ What it does differently from prose-only design skills:
 ## Install in Claude Code
 
 ```
-/plugin marketplace add salahadin-hassen/morpheus
+/plugin marketplace add salahadin-hassen/Morpheus-Design
 /plugin install morpheus@morpheus
 ```
 
 ## Or copy the skill
 
 ```
-git clone https://github.com/salahadin-hassen/morpheus
+git clone https://github.com/salahadin-hassen/Morpheus-Design
 mkdir -p ~/.claude/skills
-cp -r morpheus/skills/morpheus ~/.claude/skills/
+cp -r Morpheus-Design/skills/morpheus ~/.claude/skills/
 ```
 
 ## Checker
