@@ -1,8 +1,8 @@
 {
-  "name": "sahelyon",
-  "description": "Skills from salahadin-hassen.",
+  "name": "morpheus",
+  "description": "Morpheus design skill by Sahelyon.",
   "owner": { "name": "salahadin-hassen" },
   "plugins": [
-    { "name": "sahelyon-taste", "source": "./", "description": "Design direction that avoids generic AI-looking UI." }
+    { "name": "morpheus", "source": "./", "description": "Design direction that avoids generic AI-looking UI." }
   ]
 }
