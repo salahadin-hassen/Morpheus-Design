@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Morpheus page checker.
-// Usage: node check.mjs <index.html | http(s)://url> [--out shots]
+// Usage: node check.mjs <index.html | http(s)://url> [--out shots] [--before shots/before]
 // Saves desktop and phone screenshots and prints FAIL / WARN lines. Exits 1 if anything FAILs.
 
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-import { mkdirSync, existsSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const args = process.argv.slice(2);
-const target = args.find((a) => !a.startsWith('--')) ?? 'index.html';
-const outDir = args.includes('--out') ? args[args.indexOf('--out') + 1] : 'shots';
+const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const target = args.find((a, i) => !a.startsWith('--') && !['--out', '--before'].includes(args[i - 1])) ?? 'index.html';
+const outDir = option('--out') ?? 'shots';
+const beforeDir = option('--before');
 
 async function loadPlaywright() {
   const tries = [process.env.PLAYWRIGHT_MODULE, 'playwright', 'playwright-core'].filter(Boolean);
@@ -37,7 +39,14 @@ const results = [];
 const motion = await auditMotion(browser);
 
 for (const [name, width, height] of viewports) {
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ bypassCSP: true, viewport: { width, height }, deviceScaleFactor: 1 });
+  await page.addInitScript(() => {
+    window.__lcp = 0; window.__cls = 0;
+    try {
+      new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__lcp = e.startTime; }).observe({ type: 'largest-contentful-paint', buffered: true });
+      new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: 'layout-shift', buffered: true });
+    } catch {}
+  });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('requestfailed', (r) => { if (/image|font|stylesheet|script/.test(r.resourceType())) errors.push(`failed to load ${r.url().slice(0, 120)}`); });
@@ -48,6 +57,10 @@ for (const [name, width, height] of viewports) {
   await page.screenshot({ path: `${outDir}/${name}-first-screen.png` });
 
   const fold = await page.evaluate(auditFirstScreen);
+  const vitals = await page.evaluate(() => ({ lcp: window.__lcp, cls: window.__cls }));
+  if (vitals.lcp > 2500) fold.push(['WARN', `Largest paint at ${(vitals.lcp / 1000).toFixed(1)} s on this connection (aim for under 2.5 s): check the hero image is about 1600px wide, compressed and not lazy`]);
+  if (vitals.cls > 0.25) fold.push(['FAIL', `Layout shift ${vitals.cls.toFixed(2)} (aim for under 0.1): give images and fonts reserved space`]);
+  else if (vitals.cls > 0.1) fold.push(['WARN', `Layout shift ${vitals.cls.toFixed(2)} (aim for under 0.1)`]);
 
   // Scroll through so lazy images and scroll reveals run, then audit the whole page.
   const total = await page.evaluate(() => document.documentElement.scrollHeight);
@@ -56,13 +69,19 @@ for (const [name, width, height] of viewports) {
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${outDir}/${name}-full.png`, fullPage: true });
+  // Bundled scripts count too: real projects keep their code in separate files.
+  await page.evaluate(async () => {
+    const own = [...document.scripts].filter((x) => x.src && new URL(x.src).origin === location.origin).map((x) => x.src);
+    const lazy = performance.getEntriesByType('resource').map((e) => e.name).filter((u) => /\.m?jsx?($|\?)/.test(u) && new URL(u).origin === location.origin);
+    const parts = await Promise.all([...new Set([...own, ...lazy])].slice(0, 80).map((u) => fetch(u).then((x) => x.text()).catch(() => '')));
+    window.__morpheusJs = parts.join('\n');
+  });
   const whole = await page.evaluate(auditWholePage, name);
   whole.push(...(await measureTextOnPhotos(page)));
 
   results.push({ name, issues: [...fold, ...whole, ...errors.slice(0, 5).map((e) => ['WARN', e])] });
   await page.close();
 }
-await browser.close();
 
 let fails = 0;
 for (const { name, issues } of results) {
@@ -84,7 +103,24 @@ for (const { name, issues } of results) {
 console.log(`\nmotion: ${outDir}/desktop-load-filmstrip.png`);
 for (const [level, msg] of motion) { if (level === 'FAIL') fails++; console.log(`  ${level.padEnd(4)}  ${msg}`); }
 console.log(`\n${fails ? `${fails} FAIL` : 'No FAIL'}. Now look at the screenshots: the checker cannot judge taste.`);
+writeFileSync(`${outDir}/report.json`, JSON.stringify({ url, fails, results, motion }, null, 2));
+if (beforeDir) await compareWithBefore();
+await browser.close();
 process.exit(fails ? 1 : 0);
+
+// One image with the old and new screens next to each other, for judging a redesign.
+async function compareWithBefore() {
+  const file = (dir, name) => resolve(dir, name);
+  if (!existsSync(file(beforeDir, 'desktop-first-screen.png'))) { console.log(`\nNo earlier screenshots in ${beforeDir}: run the checker with --out ${beforeDir} before changing anything.`); return; }
+  let was; try { was = JSON.parse(readFileSync(file(beforeDir, 'report.json'), 'utf8')).fails; } catch {}
+  const src = (dir, name) => `data:image/png;base64,${readFileSync(file(dir, name)).toString('base64')}`;
+  const column = (title, dir, n) => `<section><h1>${title}<small>${n === undefined ? '' : `${n} failed checks`}</small></h1><div class="top"><img class="d" src="${src(dir, 'desktop-first-screen.png')}"><img class="p" src="${src(dir, 'phone-first-screen.png')}"></div><div class="full"><img src="${src(dir, 'desktop-full.png')}"></div></section>`;
+  const page = await browser.newPage({ bypassCSP: true, viewport: { width: 1800, height: 1000 } });
+  await page.setContent(`<style>*{box-sizing:border-box;margin:0}body{display:grid;grid-template-columns:1fr 1fr;gap:32px;padding:32px;background:#dcdcdc;font:16px system-ui;color:#111}h1{display:flex;justify-content:space-between;align-items:baseline;font-size:30px;margin-bottom:16px}small{font-size:17px;font-weight:500}.top{display:flex;gap:14px;align-items:flex-start}.top img{display:block}.d{width:640px}.p{width:184px}.full{margin-top:18px;max-height:2000px;overflow:hidden}.full img{width:100%;display:block}</style>${column('Before', beforeDir, was)}${column('After', outDir, fails)}`);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${outDir}/before-after.png`, fullPage: true });
+  console.log(`\nBefore and after: ${outDir}/before-after.png${was === undefined ? '' : `  (failures ${was} -> ${fails})`}`);
+}
 
 // Hide the text, screenshot what is behind it, and compare the text colour with the worst background pixels.
 async function measureTextOnPhotos(page) {
@@ -129,7 +165,7 @@ async function measureTextOnPhotos(page) {
 // Load filmstrip, pointer response, scroll response and frame timing, on desktop.
 async function auditMotion(browser) {
   const out = [];
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ bypassCSP: true, viewport: { width: 1440, height: 900 } });
   const times = [100, 300, 600, 900, 1300, 1800, 2400];
   const frames = [];
   // Warm the cache first so slow photos and fonts do not look like a long intro.
@@ -163,7 +199,7 @@ async function auditMotion(browser) {
   else if (!settled) out.push(['FAIL', 'First screen is still changing after 2.4 s: the intro is too long or blocks reading']);
   else out.push(['INFO', `First screen settles at about ${settled.t} ms${settled.t > 1500 ? ' (aim for under 1.2 s)' : ''}`]);
   // Filmstrip image
-  const strip = await browser.newPage({ viewport: { width: 1840, height: 300 } });
+  const strip = await browser.newPage({ bypassCSP: true, viewport: { width: 1840, height: 300 } });
   await strip.setContent(`<body style="margin:0;background:#111;display:flex;gap:8px;padding:8px;font:600 14px monospace;color:#eee">${frames.map((f) => f.png ? `<figure style="margin:0"><img style="width:250px;display:block" src="data:image/jpeg;base64,${b64(f.png)}"><figcaption>${f.t} ms</figcaption></figure>` : '').join('')}</body>`);
   await strip.screenshot({ path: `${outDir}/desktop-load-filmstrip.png`, fullPage: true });
   await strip.close();
@@ -200,7 +236,7 @@ function auditFirstScreen() {
   const out = [];
   const vh = innerHeight, vw = innerWidth;
   const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && +s.opacity > 0.05; };
-  const h1 = [...document.querySelectorAll('h1')].find(visible);
+  const h1 = [...document.querySelectorAll('h1')].find((h) => visible(h) || [...h.querySelectorAll('*')].some(visible));
   if (!h1) out.push(['FAIL', 'No visible <h1> on the page']);
   else {
     const r = h1.getBoundingClientRect();
@@ -218,6 +254,32 @@ function auditFirstScreen() {
     const r = main.getBoundingClientRect();
     if (r.bottom > vh + 1) out.push(['FAIL', `Main button "${main.textContent.trim().slice(0, 40)}" is below the first screen (bottom at ${Math.round(r.bottom)}px of ${vh}px)`]);
   }
+  // Split hero: headline and the main visual side by side without touching.
+  if (h1 && vw >= 1024) {
+    const media = [...document.querySelectorAll('img, video, canvas, picture, svg, body *')].filter((el) => {
+      if (!visible(el) || el.contains(h1) || h1.contains(el)) return false;
+      const cs = getComputedStyle(el);
+      if (cs.pointerEvents === 'none' && (cs.position === 'fixed' || +cs.opacity < 0.5)) return false; // grain and texture overlays
+      if (/^data:image\/svg/.test(cs.backgroundImage.replace(/^url\(["']?/, ''))) return false;
+      const isMedia = /^(IMG|VIDEO|CANVAS|PICTURE)$/.test(el.tagName) || /url\(/.test(getComputedStyle(el).backgroundImage);
+      const r = el.getBoundingClientRect();
+      return isMedia && r.top < vh && r.width * Math.min(r.bottom, vh) > vw * vh * 0.12;
+    }).map((el) => el.getBoundingClientRect()).sort((a, b) => b.width * b.height - a.width * a.height)[0];
+    // The words themselves, not full-width line boxes.
+    const t = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    const walker = document.createTreeWalker(h1, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.textContent.trim()) continue;
+      const rg = document.createRange(); rg.selectNodeContents(n);
+      for (const r of rg.getClientRects()) { t.left = Math.min(t.left, r.left); t.top = Math.min(t.top, r.top); t.right = Math.max(t.right, r.right); t.bottom = Math.max(t.bottom, r.bottom); }
+    }
+    if (media && media.width < vw * 0.9) {
+      const ox = Math.min(t.right, media.right) - Math.max(t.left, media.left);
+      const oy = Math.min(t.bottom, media.bottom) - Math.max(t.top, media.top);
+      const sideBySide = ox <= 8 && oy > 0;
+      if (sideBySide) out.push(['FAIL', 'Split hero: the headline and the main image sit side by side without touching. Make them interlock (see compositions.md)']);
+    }
+  }
   const imgs = [...document.images].filter(visible).filter((i) => i.getBoundingClientRect().top < vh);
   if (!imgs.some((i) => i.getBoundingClientRect().width * i.getBoundingClientRect().height > vw * vh * 0.15)
     && ![...document.querySelectorAll('video, canvas, picture')].some(visible)
@@ -228,6 +290,7 @@ function auditFirstScreen() {
 
 function auditWholePage(viewportName) {
   const out = [];
+  const pageJs = [...document.scripts].map((s) => s.textContent).join('\n') + (window.__morpheusJs ?? '');
   const vw = innerWidth;
   const parse = (c) => { const m = c.match(/[\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 0]; };
   const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
@@ -243,7 +306,8 @@ function auditWholePage(viewportName) {
     const y = r.top + r.height / 2;
     let stack = [];
     if (y >= 0 && y < innerHeight) stack = document.elementsFromPoint(x, y);
-    else { stack = []; for (let n = el; n; n = n.parentElement) stack.push(n); }
+    // Off screen, clipped by a scrolling box, or under a fixed bar: judge it against its own parents.
+    if (!stack.includes(el)) { stack = []; for (let n = el; n; n = n.parentElement) stack.push(n); }
     let colour = null;
     const layers = [];
     for (const n of stack) {
@@ -281,6 +345,27 @@ function auditWholePage(viewportName) {
     if (!img.hasAttribute('alt')) out.push(['WARN', `Image without alt text ${(img.currentSrc || img.src).slice(0, 80)}`]);
   }
 
+  // Photos that are on the page but never become visible (stuck reveals, opacity 0, clipped away)
+  const hiddenPhotos = [...document.images].filter((img) => {
+    const r = img.getBoundingClientRect();
+    if (r.width < 200 || r.height < 150 || img.closest('[aria-hidden="true"]')) return false;
+    // Cursor-follow and hover previews: fixed, click-through, shown only on hover.
+    for (let n = img; n && n !== document.body; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.position === 'fixed' && cs.pointerEvents === 'none') return false; }
+    // Crossfade stacks: fine if another image in the same frame is showing.
+    const frame = img.parentElement?.closest('figure, picture, div, section') ?? img.parentElement;
+    const siblings = [...(frame?.querySelectorAll('img') ?? [])].filter((o) => o !== img);
+    if (siblings.some((o) => { for (let n = o; n && n !== frame.parentElement; n = n.parentElement) { if (+getComputedStyle(n).opacity < 0.5) return false; } return o.naturalWidth > 0; })) return false;
+    for (let n = img; n && n !== document.body; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (+cs.opacity < 0.05 || cs.visibility === 'hidden') return true;
+      if (/inset\((4\d|50)%/.test(cs.clipPath)) return true;
+    }
+    return false;
+  });
+  const pending = [...document.images].filter((img) => !img.complete && img.getBoundingClientRect().width >= 200);
+  if (pending.length) out.push(['WARN', `${pending.length} large photo(s) had not finished downloading when checked, e.g. ${(pending[0].currentSrc || pending[0].src).slice(0, 90)}`]);
+  if (hiddenPhotos.length) out.push(['FAIL', `${hiddenPhotos.length} large photo(s) never become visible after scrolling (stuck reveal, opacity 0 or clipped away), e.g. ${(hiddenPhotos[0].currentSrc || hiddenPhotos[0].src).slice(0, 90)}`]);
+
   // Sideways scroll
   const over = document.documentElement.scrollWidth - vw;
   if (over > 2) out.push(['FAIL', `Page scrolls sideways by ${over}px`]);
@@ -312,8 +397,8 @@ function auditWholePage(viewportName) {
 
   // Motion
   const css = [...document.styleSheets].map((sh) => { try { return [...sh.cssRules].map((r) => r.cssText).join('\n'); } catch { return ''; } }).join('\n');
-  const animates = /@keyframes|transition|animation/.test(css) || /requestAnimationFrame|animate\(/.test([...document.scripts].map((s) => s.textContent).join(''));
-  if (animates && !/prefers-reduced-motion/.test(css + [...document.scripts].map((s) => s.textContent).join(''))) out.push(['FAIL', 'Page animates but never checks prefers-reduced-motion']);
+  const animates = /@keyframes|transition|animation/.test(css) || /requestAnimationFrame|animate\(/.test(pageJs);
+  if (animates && !/prefers-reduced-motion/.test(css + pageJs)) out.push(['FAIL', 'Page animates but never checks prefers-reduced-motion']);
 
   // Scale contrast and interaction
   const h1 = document.querySelector('h1');
@@ -322,7 +407,7 @@ function auditWholePage(viewportName) {
     const k = parseFloat(getComputedStyle(h1).fontSize) / parseFloat(getComputedStyle(p).fontSize);
     if (k < 4) out.push(['WARN', `Headline is only ${k.toFixed(1)}x the body size: award-level heroes are usually 6x or more`]);
   }
-  const js = [...document.scripts].map((s) => s.textContent).join('\n');
+  const js = pageJs;
   if (!/pointermove|mousemove|pointerdown|input|drag|IntersectionObserver|scroll/.test(js) && !/animation-timeline|view-timeline|scroll-timeline/.test(css))
     out.push(['WARN', 'Nothing responds to the visitor (no pointer, drag or scroll interaction found)']);
 

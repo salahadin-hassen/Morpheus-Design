@@ -3,6 +3,6 @@
   "description": "Morpheus design skill by Sahelyon.",
   "owner": { "name": "salahadin-hassen" },
   "plugins": [
-    { "name": "morpheus", "source": "./", "description": "Design direction that avoids generic AI-looking UI." }
+    { "name": "morpheus", "source": "./", "description": "Award-level design for new pages, and /morpheus:deslop to improve existing projects." }
   ]
 }

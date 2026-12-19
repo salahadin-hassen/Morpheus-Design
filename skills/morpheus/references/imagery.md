@@ -28,3 +28,35 @@ not "coffee". Prefer these sources, whose licenses allow use on a website:
 - Plain credit line in small type under or on the corner of the image: `Photo: Name / Unsplash`.
 - Give every photo `width`, `height` and `alt`. Do not lazy-load the first-screen image.
 - Sample the page palette from the photo's own shadows and highlights.
+
+## Treatments (pick one and use it across the page)
+
+**Full-bleed.** Photo runs to the viewport edges; text on a solid block or a calm area only.
+
+**Fake cut-out without tools.** Choose photos of the object on a plain white or very light background, then put
+them on a coloured section with `mix-blend-mode: multiply`. The white disappears and the object sits on the colour.
+Add a real shadow with a blurred ellipse under it. Works for food, products, tools, ceramics.
+
+**Collage.** 3 to 6 images at different sizes, rotated -6 to 6 degrees, overlapping, some with a torn edge
+(`clip-path: polygon(...)` with an irregular bottom) or a strip of "tape" (a small rotated translucent rectangle).
+Mix in a sticker or stamp made in HTML. Keep one clear focal image.
+
+**Duotone.** Two inks on every photo, so all images match the palette:
+
+```css
+.duo { position: relative; background: var(--ink-dark); isolation: isolate; }
+.duo img { filter: grayscale(1) contrast(1.1); mix-blend-mode: screen; }
+.duo::after { content: ""; position: absolute; inset: 0; background: var(--ink-light); mix-blend-mode: multiply; pointer-events: none; }
+```
+
+**Halftone / print.** An SVG filter (`feColorMatrix` to greyscale, then a dot pattern used as a mask) or a
+`radial-gradient` dot pattern over the photo with `mix-blend-mode: multiply`, plus a slight offset copy in a second
+ink for misregistration.
+
+**Masked.** Photos inside letterforms (`background-clip: text`), arches, circles or a shape from the subject
+(a bean, a gear, a bottle) with `mask-image` or `clip-path`.
+
+**Grain.** A tiny inline SVG `feTurbulence` noise at 4 to 8% opacity over the whole page, fixed, `pointer-events: none`.
+
+Never: filters as a default "mood" (vignettes, warm Instagram looks), drop shadows on photos that are not objects,
+rounded card frames around photos.
